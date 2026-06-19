@@ -30,8 +30,11 @@ from zoneinfo import ZoneInfo
 
 import anthropic
 from dotenv import load_dotenv
-import os
-load_dotenv(".env")
+from langsmith import traceable
+from langsmith.wrappers import wrap_anthropic
+
+# Load ANTHROPIC_API_KEY (and any LangSmith vars) from .env if present.
+load_dotenv()
 
 # ─────────────────────────────────────────────────────────────
 # DETERMINISTIC TOOL FUNCTIONS
@@ -113,7 +116,7 @@ def check_fair_housing(message: str) -> dict:
         (r"\b(safe neighborhood|crime rate|low crime|high crime)\b",
          "neighborhood safety reference (fair housing)"),
         (r"\b(ethnic|racial|religion|religious|family status|familial status|"
-         r"national origin|disability|handicap|children)\b",
+         r"national origin|disabilit(?:y|ies)|handicap|children)\b",
          "protected-class reference (fair housing)"),
     ]
     pii_patterns = [
@@ -131,11 +134,14 @@ def check_fair_housing(message: str) -> dict:
 def determine_next_action(lifecycle_stage: str, horizon: str) -> dict:
     """
     Map lifecycle stage + horizon to the next workflow action.
-      new    → start_cadence (begin drip sequence)
-      active → follow_up_in_days: 7 (resident; longer window)
-      open   → follow_up_in_days: 3 or 1 depending on horizon
+      no_show → reset_cadence (re-engage after a missed tour)
+      new     → start_cadence (begin drip sequence)
+      active  → follow_up_in_days: 7 (resident; longer window)
+      open    → follow_up_in_days: 3 or 1 depending on horizon
     """
-    if lifecycle_stage == "new":
+    if lifecycle_stage == "no_show":
+        return {"type": "reset_cadence", "name": "prospect_reengage"}
+    elif lifecycle_stage == "new":
         return {"type": "start_cadence",
                 "name": f"prospect_welcome_{horizon}_horizon"}
     elif lifecycle_stage == "active":
@@ -149,6 +155,7 @@ def determine_next_action(lifecycle_stage: str, horizon: str) -> dict:
 # DETERMINISTIC PRE-PROCESSING  (also used by pipeline.py)
 # ─────────────────────────────────────────────────────────────
 
+@traceable(name="preprocess_record")
 def preprocess_record(record: dict) -> dict:
     """
     Run all deterministic routing logic on one record.
@@ -159,8 +166,13 @@ def preprocess_record(record: dict) -> dict:
     profile  = inp.get("profile", {})
     consent  = record.get("consent", {})
     prefs    = record.get("channel_preferences", [])
-    li       = inp.get("last_interaction", "")
     tz       = inp.get("timezone", "UTC")
+    # Resolve the temporal anchor once for all downstream timing logic.
+    # no_show records anchor on missed_tour_time; stages with neither field
+    # (e.g. cancelled_manager) anchor on "now" in the user's timezone.
+    li       = inp.get("last_interaction") or inp.get("missed_tour_time", "")
+    if not li:
+        li   = datetime.now(ZoneInfo(tz)).isoformat()
     lc       = record.get("lifecycle_stage", "new")
     persona  = record.get("persona", "prospect")
 
@@ -278,6 +290,7 @@ def build_prompt(p: dict) -> str:
     return "\n".join(lines)
 
 
+@traceable(name="generate_message", metadata={"stage": "llm"})
 def generate_message(client: anthropic.Anthropic, p: dict,
                      model: str, max_retries: int = 2) -> dict:
     """
@@ -329,6 +342,7 @@ def generate_message(client: anthropic.Anthropic, p: dict,
 # MAIN AGENT  (single record, synchronous)
 # ─────────────────────────────────────────────────────────────
 
+@traceable(name="run_agent", metadata={"stage": "full_pipeline"})
 def run_agent(record: dict, client: anthropic.Anthropic, model: str) -> dict:
     """
     Process one record end-to-end:
@@ -376,7 +390,7 @@ def main() -> None:
                         help="Anthropic model (default: claude-opus-4-5)")
     args = parser.parse_args()
 
-    client = anthropic.Anthropic()
+    client = wrap_anthropic(anthropic.Anthropic())
 
     with open(args.input, encoding="utf-8") as f:
         records = [json.loads(line) for line in f if line.strip()]

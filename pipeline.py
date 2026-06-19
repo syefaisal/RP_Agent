@@ -42,6 +42,13 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor
 
 import anthropic
+from dotenv import load_dotenv
+from langsmith import traceable
+from langsmith.wrappers import wrap_anthropic
+
+# Load ANTHROPIC_API_KEY (and any LangSmith vars) from .env — explicit so this
+# entrypoint doesn't depend on agent.py's import-time load_dotenv() side effect.
+load_dotenv()
 
 from agent import (
     preprocess_record,
@@ -70,6 +77,7 @@ def _cache_key(p: dict) -> str:
     ).hexdigest()
 
 
+@traceable(name="generate_one", metadata={"stage": "llm"})
 async def _generate_one(
     client: anthropic.AsyncAnthropic,
     p: dict,
@@ -147,7 +155,7 @@ async def _run_async(
     Async stage: generate messages for all sendable records concurrently.
     Returns (results, cache, cache_hit_count).
     """
-    client    = anthropic.AsyncAnthropic()
+    client    = wrap_anthropic(anthropic.AsyncAnthropic())
     semaphore = asyncio.Semaphore(max_concurrent)
     cache: dict = {}
 
@@ -241,8 +249,7 @@ def main() -> None:
         out_fh = open(args.output, "w", encoding="utf-8") if args.output else None
         for p in preprocessed:
             line = json.dumps(p, ensure_ascii=False)
-            if len(preprocessed) <1000: 
-                print(line)
+            print(line)
             if out_fh:
                 out_fh.write(line + "\n")
         if out_fh:

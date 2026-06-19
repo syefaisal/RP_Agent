@@ -3,9 +3,10 @@
 #
 # Steps:
 #   1. Install dependencies
-#   2. Run agent on sample.jsonl (smoke test — confirms LLM path works)
-#   3. Run preprocessing-only on edge_cases.jsonl (no LLM cost)
+#   2. Unit tests — all deterministic functions (no LLM, no API key)
+#   3. Run agent on sample.jsonl (smoke test — confirms LLM path works)
 #   4. Evaluate output against expected (must score ≥ 0.80)
+#   5. Run preprocessing-only on edge_cases.jsonl (no LLM cost)
 # ─────────────────────────────────────────────────────────────
 
 name: Test
@@ -32,7 +33,11 @@ jobs:
           cache: pip
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.txt pytest
+
+      # ── Unit tests — no ANTHROPIC_API_KEY needed ──
+      - name: Run unit tests
+        run: python -m pytest test_agent.py -v --tb=short
 
       # ── Smoke test: agent on sample.jsonl (2 records, 2 LLM calls) ──
       - name: Run agent on sample.jsonl
@@ -66,3 +71,8 @@ jobs:
             results_sample.jsonl
             preprocessed_edge_cases.jsonl
           retention-days: 7
+
+      # ── Badge: unit test count ──
+      - name: Print test summary
+        if: always()
+        run: python -m pytest test_agent.py --tb=no -q

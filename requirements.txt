@@ -1,2 +1,4 @@
 anthropic>=0.40.0
 dotenv
+pytest
+langsmith>=0.1.0

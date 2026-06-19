@@ -1,3 +1,17 @@
 # Synthetic and preprocessed data files
 synthetic_*.jsonl
 preprocessed_*.jsonl
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.env
+*.egg-info/
+dist/
+build/
+# macOS
+.DS_Store
+# Local scratch / output dumps
+bug_fix_output.txt
+results.jsonlclear
