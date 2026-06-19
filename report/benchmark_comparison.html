@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pipeline Benchmark Comparison — 10k vs 100k vs 1M</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    background: #f5f5f3;
+    color: #1a1a18;
+    padding: 2rem;
+    min-height: 100vh;
+  }
+  h1 { font-size: 20px; font-weight: 500; margin-bottom: 4px; }
+  .subtitle { font-size: 13px; color: #73726c; margin-bottom: 28px; }
+  .section-label { font-size: 12px; color: #73726c; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 12px; }
+
+  /* Summary cards */
+  .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 28px; }
+  .card {
+    background: #fff;
+    border-radius: 10px;
+    border: 0.5px solid rgba(0,0,0,0.12);
+    padding: 14px 14px 12px;
+    text-align: center;
+  }
+  .card.highlighted { border: 1.5px solid #378ADD; }
+  .card.dimmed { opacity: 0.55; }
+  .card-label { font-size: 11px; color: #73726c; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px; }
+  .card-value { font-size: 26px; font-weight: 500; color: #1a1a18; }
+  .card-sub { font-size: 11px; color: #73726c; margin-top: 4px; }
+  .card-divider { border-top: 0.5px solid rgba(0,0,0,0.1); margin: 10px 0; }
+  .card-stat { font-size: 12px; color: #444; }
+
+  /* Charts */
+  .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 28px; }
+  .chart-box { background: #fff; border-radius: 10px; border: 0.5px solid rgba(0,0,0,0.12); padding: 16px; }
+  .chart-title { font-size: 13px; color: #73726c; margin-bottom: 8px; }
+  .legend { display: flex; gap: 14px; margin-bottom: 10px; flex-wrap: wrap; }
+  .legend-item { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #73726c; }
+  .legend-swatch { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
+  .chart-wrap { position: relative; width: 100%; height: 200px; }
+
+  /* Table */
+  .table-box {
+    background: #fff;
+    border-radius: 10px;
+    border: 0.5px solid rgba(0,0,0,0.12);
+    padding: 16px 18px;
+    margin-bottom: 16px;
+    overflow-x: auto;
+  }
+  .table-title { font-size: 13px; color: #73726c; font-weight: 500; margin-bottom: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th {
+    text-align: right; padding: 6px 0; color: #73726c; font-weight: 400;
+    border-bottom: 0.5px solid rgba(0,0,0,0.1);
+  }
+  th:first-child { text-align: left; }
+  td { text-align: right; padding: 7px 0; border-bottom: 0.5px solid rgba(0,0,0,0.06); }
+  td:first-child { text-align: left; color: #73726c; }
+  td.bold { font-weight: 500; }
+  td.dim { color: #73726c; }
+  td.warn { color: #993C1D; font-weight: 500; }
+  td.up { color: #0F6E56; font-weight: 500; }
+  td.down { color: #993C1D; }
+
+  /* Footer cards */
+  .footer-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .footer-card {
+    background: #efefed;
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-size: 13px;
+  }
+  .footer-card-title { font-weight: 500; color: #1a1a18; margin-bottom: 4px; }
+  .footer-card-body { color: #73726c; line-height: 1.5; }
+
+  code { font-family: "SF Mono", "Fira Code", monospace; font-size: 12px; background: #efefed; padding: 1px 5px; border-radius: 3px; }
+
+  @media (max-width: 700px) {
+    .cards { grid-template-columns: repeat(2, 1fr); }
+    .charts { grid-template-columns: 1fr; }
+    .footer-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<h1>Pipeline Benchmark Comparison</h1>
+<p class="subtitle">Deterministic preprocessing only — no LLM calls · <code>--preprocess-only</code></p>
+
+<p class="section-label">summary</p>
+<div class="cards">
+  <div class="card">
+    <div class="card-label">10k records</div>
+    <div class="card-value">0.5s</div>
+    <div class="card-sub">wall time</div>
+    <div class="card-divider"></div>
+    <div class="card-stat">3,960 rec/s · 69% cpu</div>
+  </div>
+  <div class="card">
+    <div class="card-label">100k records</div>
+    <div class="card-value">17s</div>
+    <div class="card-sub">wall time</div>
+    <div class="card-divider"></div>
+    <div class="card-stat">5,854 rec/s · 152% cpu</div>
+  </div>
+  <div class="card dimmed">
+    <div class="card-label">1M · before fix</div>
+    <div class="card-value">6m 10s</div>
+    <div class="card-sub">stdout bottleneck</div>
+    <div class="card-divider"></div>
+    <div class="card-stat">2,703 rec/s · 77% cpu</div>
+  </div>
+  <div class="card highlighted">
+    <div class="card-label">1M · after fix</div>
+    <div class="card-value">3m 54s</div>
+    <div class="card-sub">37% faster</div>
+    <div class="card-divider"></div>
+    <div class="card-stat">4,268 rec/s · 108% cpu</div>
+  </div>
+</div>
+
+<div class="charts">
+  <div class="chart-box">
+    <div class="chart-title">records per second</div>
+    <div class="legend">
+      <span class="legend-item"><span class="legend-swatch" style="background:#1D9E75;"></span>healthy</span>
+      <span class="legend-item"><span class="legend-swatch" style="background:#D85A30;"></span>degraded</span>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="tputChart" role="img" aria-label="Records per second: 10k=3960, 100k=5854, 1M before=2703, 1M after=4268"></canvas>
+    </div>
+  </div>
+  <div class="chart-box">
+    <div class="chart-title">user vs system CPU time (seconds)</div>
+    <div class="legend">
+      <span class="legend-item"><span class="legend-swatch" style="background:#3266ad;"></span>user</span>
+      <span class="legend-item"><span class="legend-swatch" style="background:#73726c;"></span>system</span>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="cpuChart" role="img" aria-label="User and system CPU seconds across benchmark runs"></canvas>
+    </div>
+  </div>
+</div>
+
+<div class="table-box">
+  <div class="table-title">full breakdown</div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:22%;">metric</th>
+        <th style="width:19%;">10k</th>
+        <th style="width:19%;">100k</th>
+        <th style="width:20%;">1M (before)</th>
+        <th style="width:20%;">1M (after)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>wall time</td>
+        <td>0.50s</td>
+        <td>17.08s</td>
+        <td class="dim">369.85s</td>
+        <td class="bold">234.36s</td>
+      </tr>
+      <tr>
+        <td>user CPU</td>
+        <td>0.27s</td>
+        <td>20.24s</td>
+        <td class="dim">153.97s</td>
+        <td>146.12s</td>
+      </tr>
+      <tr>
+        <td>system CPU</td>
+        <td>0.08s</td>
+        <td>5.81s</td>
+        <td class="dim">133.73s</td>
+        <td class="bold">107.66s</td>
+      </tr>
+      <tr>
+        <td>sys / user ratio</td>
+        <td>0.30×</td>
+        <td>0.29×</td>
+        <td class="warn">0.87× ⚠</td>
+        <td>0.74×</td>
+      </tr>
+      <tr>
+        <td>CPU%</td>
+        <td>69%</td>
+        <td class="bold">152%</td>
+        <td class="dim">77%</td>
+        <td>108%</td>
+      </tr>
+      <tr>
+        <td>rec / sec</td>
+        <td>3,960</td>
+        <td class="up">5,854 ↑</td>
+        <td class="down">2,703 ↓</td>
+        <td class="up">4,268 ↑</td>
+      </tr>
+      <tr>
+        <td>no-send %</td>
+        <td class="dim">—</td>
+        <td class="dim">—</td>
+        <td class="dim">—</td>
+        <td>9.0% (90,451)</td>
+      </tr>
+      <tr>
+        <td>bottleneck</td>
+        <td class="dim">startup</td>
+        <td class="dim">CPU sweet spot</td>
+        <td class="dim">stdout I/O</td>
+        <td class="dim">IPC + file I/O</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="footer-grid">
+  <div class="footer-card">
+    <div class="footer-card-title">fix impact</div>
+    <div class="footer-card-body">135s saved · 37% wall time reduction · system time down 26s. Root cause: <code>print(line)</code> running on every record alongside file write, forcing terminal rendering of 1M JSON lines.</div>
+  </div>
+  <div class="footer-card">
+    <div class="footer-card-title">remaining gap vs 100k</div>
+    <div class="footer-card-body">IPC overhead shipping 1M records in/out of <code>ProcessPoolExecutor</code> workers — unavoidable in this architecture. 100k remains the multiprocessing sweet spot at 5,854 rec/s.</div>
+  </div>
+</div>
+
+<script>
+const labels = ['10k', '100k', '1M before', '1M after'];
+
+new Chart(document.getElementById('tputChart'), {
+  type: 'bar',
+  data: {
+    labels,
+    datasets: [{
+      label: 'rec/sec',
+      data: [3960, 5854, 2703, 4268],
+      backgroundColor: ['#1D9E75', '#1D9E75', '#D85A30', '#1D9E75'],
+      borderWidth: 0,
+      borderRadius: 4,
+    }]
+  },
+  options: {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: { legend: { display: false } },
+    scales: {
+      x: { grid: { display: false }, ticks: { color: '#888', font: { size: 11 } } },
+      y: {
+        ticks: { color: '#888', font: { size: 11 }, callback: v => v.toLocaleString() },
+        grid: { color: 'rgba(0,0,0,0.06)' }
+      }
+    }
+  }
+});
+
+new Chart(document.getElementById('cpuChart'), {
+  type: 'bar',
+  data: {
+    labels,
+    datasets: [
+      {
+        label: 'user',
+        data: [0.27, 20.24, 153.97, 146.12],
+        backgroundColor: '#3266ad',
+        borderWidth: 0,
+        borderRadius: 4,
+      },
+      {
+        label: 'system',
+        data: [0.08, 5.81, 133.73, 107.66],
+        backgroundColor: '#73726c',
+        borderWidth: 0,
+        borderRadius: 4,
+      }
+    ]
+  },
+  options: {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: { legend: { display: false } },
+    scales: {
+      x: { grid: { display: false }, ticks: { color: '#888', font: { size: 11 } } },
+      y: {
+        ticks: { color: '#888', font: { size: 11 }, callback: v => v + 's' },
+        grid: { color: 'rgba(0,0,0,0.06)' }
+      }
+    }
+  }
+});
+</script>
+
+</body>
+</html>

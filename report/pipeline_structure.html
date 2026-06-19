@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>pipeline.py — Architecture & Structure</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    background: #f5f5f3;
+    color: #1a1a18;
+    padding: 2.5rem 2rem;
+    max-width: 860px;
+    margin: 0 auto;
+  }
+  h1 { font-size: 22px; font-weight: 500; margin-bottom: 4px; }
+  .meta { font-size: 13px; color: #73726c; margin-bottom: 32px; }
+  code { font-family: "SF Mono", "Fira Code", "Consolas", monospace; font-size: 12px; background: #e8e8e5; padding: 1px 5px; border-radius: 3px; }
+
+  /* Diagram card */
+  .diagram-card {
+    background: #fff;
+    border-radius: 12px;
+    border: 0.5px solid rgba(0,0,0,0.12);
+    padding: 24px;
+    margin-bottom: 28px;
+  }
+  .diagram-card svg { width: 100%; height: auto; display: block; }
+
+  /* Stage descriptions */
+  .stages { display: flex; flex-direction: column; gap: 16px; margin-bottom: 28px; }
+  .stage {
+    background: #fff;
+    border-radius: 10px;
+    border: 0.5px solid rgba(0,0,0,0.12);
+    padding: 16px 18px;
+    display: grid;
+    grid-template-columns: 180px 1fr;
+    gap: 16px;
+    align-items: start;
+  }
+  .stage-header {}
+  .stage-badge {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 500;
+    padding: 3px 9px;
+    border-radius: 20px;
+    margin-bottom: 6px;
+  }
+  .badge-blue { background: #E6F1FB; color: #185FA5; }
+  .badge-green { background: #EAF3DE; color: #3B6D11; }
+  .badge-amber { background: #FAEEDA; color: #854F0B; }
+  .stage-title { font-size: 14px; font-weight: 500; color: #1a1a18; margin-bottom: 2px; }
+  .stage-tech { font-size: 11px; color: #73726c; }
+  .stage-body { font-size: 13px; color: #444441; line-height: 1.6; }
+  .stage-body p + p { margin-top: 6px; }
+
+  /* Imports box */
+  .imports {
+    background: #f1efe8;
+    border-radius: 10px;
+    padding: 16px 18px;
+    margin-bottom: 28px;
+  }
+  .imports-label { font-size: 11px; color: #73726c; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px; }
+  .imports-row { font-size: 13px; color: #444441; line-height: 1.8; }
+
+  /* Key numbers */
+  .numbers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 28px; }
+  .num-card { background: #fff; border-radius: 8px; border: 0.5px solid rgba(0,0,0,0.12); padding: 12px; text-align: center; }
+  .num-value { font-size: 22px; font-weight: 500; color: #1a1a18; }
+  .num-label { font-size: 11px; color: #73726c; margin-top: 3px; }
+
+  @media print {
+    body { background: #fff; padding: 1rem; }
+    .diagram-card, .stage, .imports, .num-card { break-inside: avoid; }
+  }
+
+  @media (max-width: 600px) {
+    .stage { grid-template-columns: 1fr; }
+    .numbers { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+
+<h1>pipeline.py — Architecture &amp; Structure</h1>
+<p class="meta">High-throughput messaging pipeline · Target: 100,000+ records/hour · Three-stage execution model</p>
+
+<!-- DIAGRAM -->
+<div class="diagram-card">
+  <svg viewBox="0 0 660 780" xmlns="http://www.w3.org/2000/svg" role="img">
+    <title>pipeline.py structure diagram</title>
+    <desc>Three-stage pipeline: Stage 1 deterministic preprocessing with ProcessPoolExecutor, Stage 2 async LLM generation with semaphore and cache, Stage 3 post-processing and output.</desc>
+
+    <defs>
+      <marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 Z" fill="#888780"/>
+      </marker>
+    </defs>
+
+    <!-- INPUT -->
+    <rect x="220" y="10" width="220" height="44" rx="8" fill="#F1EFE8" stroke="#B4B2A9" stroke-width="0.5"/>
+    <text x="330" y="28" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="12" fill="#444441">JSONL input file</text>
+    <text x="330" y="44" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#888780">1,000,000 records</text>
+
+    <line x1="330" y1="54" x2="330" y2="82" stroke="#888780" stroke-width="1" marker-end="url(#arr)"/>
+
+    <!-- LOAD -->
+    <rect x="240" y="82" width="180" height="32" rx="6" fill="#F1EFE8" stroke="#B4B2A9" stroke-width="0.5"/>
+    <text x="330" y="103" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#5F5E5A">json.loads() · list comprehension</text>
+
+    <line x1="330" y1="114" x2="330" y2="142" stroke="#888780" stroke-width="1" marker-end="url(#arr)"/>
+
+    <!-- STAGE 1 BOX -->
+    <rect x="20" y="142" width="620" height="164" rx="10" fill="#E6F1FB" stroke="#85B7EB" stroke-width="0.5"/>
+    <text x="36" y="162" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" font-weight="500" fill="#0C447C">Stage 1 — Deterministic preprocessing</text>
+    <text x="36" y="177" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#185FA5">CPU-bound · ProcessPoolExecutor(max_workers=cpu_count)</text>
+
+    <rect x="36" y="190" width="130" height="50" rx="6" fill="#fff" stroke="#85B7EB" stroke-width="0.5"/>
+    <text x="101" y="210" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#185FA5">worker 1</text>
+    <text x="101" y="228" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">preprocess_record()</text>
+
+    <rect x="178" y="190" width="130" height="50" rx="6" fill="#fff" stroke="#85B7EB" stroke-width="0.5"/>
+    <text x="243" y="210" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#185FA5">worker 2</text>
+    <text x="243" y="228" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">preprocess_record()</text>
+
+    <rect x="320" y="190" width="130" height="50" rx="6" fill="#fff" stroke="#85B7EB" stroke-width="0.5"/>
+    <text x="385" y="210" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#185FA5">worker 3</text>
+    <text x="385" y="228" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">preprocess_record()</text>
+
+    <rect x="462" y="190" width="162" height="50" rx="6" fill="#fff" stroke="#85B7EB" stroke-width="0.5"/>
+    <text x="543" y="210" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#185FA5">worker N</text>
+    <text x="543" y="228" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">preprocess_record()</text>
+
+    <text x="330" y="262" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#185FA5">each worker runs: select_channel → compute_horizon → calculate_send_time → determine_next_action</text>
+
+    <rect x="36" y="276" width="185" height="22" rx="5" fill="#FAECE7" stroke="#F0997B" stroke-width="0.5"/>
+    <text x="129" y="291" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#993C1D">no_send records exit here → zero LLM cost</text>
+
+    <line x1="330" y1="306" x2="330" y2="334" stroke="#888780" stroke-width="1" marker-end="url(#arr)"/>
+
+    <!-- STAGE 2 BOX -->
+    <rect x="20" y="334" width="620" height="210" rx="10" fill="#EAF3DE" stroke="#97C459" stroke-width="0.5"/>
+    <text x="36" y="354" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" font-weight="500" fill="#27500A">Stage 2 — Async LLM generation</text>
+    <text x="36" y="369" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#3B6D11">I/O-bound · asyncio.gather + Semaphore(30) · AsyncAnthropic</text>
+
+    <rect x="36" y="382" width="170" height="44" rx="6" fill="#fff" stroke="#97C459" stroke-width="0.5"/>
+    <text x="121" y="400" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#3B6D11">cache check</text>
+    <text x="121" y="416" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">md5(property+channel+horizon+persona…)</text>
+
+    <rect x="36" y="440" width="170" height="36" rx="6" fill="#C0DD97" stroke="#97C459" stroke-width="0.5"/>
+    <text x="121" y="455" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#27500A">cache hit → return immediately</text>
+    <text x="121" y="469" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#3B6D11">no API call made</text>
+
+    <rect x="230" y="382" width="200" height="44" rx="6" fill="#fff" stroke="#97C459" stroke-width="0.5"/>
+    <text x="330" y="400" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#3B6D11">Semaphore gate</text>
+    <text x="330" y="416" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">max 30 concurrent API calls</text>
+
+    <rect x="230" y="440" width="200" height="36" rx="6" fill="#fff" stroke="#97C459" stroke-width="0.5"/>
+    <text x="330" y="455" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#3B6D11">client.messages.create()</text>
+    <text x="330" y="469" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">single LLM call · body + subject only</text>
+
+    <rect x="450" y="382" width="175" height="94" rx="6" fill="#fff" stroke="#97C459" stroke-width="0.5"/>
+    <text x="537" y="400" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#3B6D11">fair housing check</text>
+    <text x="537" y="416" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">check_fair_housing(body)</text>
+    <line x1="450" y1="425" x2="625" y2="425" stroke="#97C459" stroke-width="0.5"/>
+    <text x="537" y="441" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#3B6D11">pass → store in cache</text>
+    <text x="537" y="457" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#993C1D">fail → retry once with</text>
+    <text x="537" y="470" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#993C1D">violation context injected</text>
+
+    <text x="330" y="502" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#3B6D11">asyncio.gather(*tasks) fires all records concurrently — semaphore ensures at most 30 hit the API at once</text>
+    <text x="330" y="518" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">exceptions caught per-task → error dict returned, pipeline continues</text>
+
+    <line x1="330" y1="544" x2="330" y2="572" stroke="#888780" stroke-width="1" marker-end="url(#arr)"/>
+
+    <!-- STAGE 3 BOX -->
+    <rect x="20" y="572" width="620" height="116" rx="10" fill="#FAEEDA" stroke="#FAC775" stroke-width="0.5"/>
+    <text x="36" y="592" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" font-weight="500" fill="#633806">Stage 3 — Post-process &amp; output</text>
+    <text x="36" y="607" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#854F0B">CPU-bound · sequential</text>
+
+    <rect x="36" y="618" width="148" height="38" rx="6" fill="#fff" stroke="#FAC775" stroke-width="0.5"/>
+    <text x="110" y="634" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#854F0B">assemble output</text>
+    <text x="110" y="649" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">channel · send_at · body · cta</text>
+
+    <rect x="200" y="618" width="148" height="38" rx="6" fill="#fff" stroke="#FAC775" stroke-width="0.5"/>
+    <text x="274" y="634" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#854F0B">write JSONL</text>
+    <text x="274" y="649" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">--output file or stdout</text>
+
+    <rect x="364" y="618" width="148" height="38" rx="6" fill="#fff" stroke="#FAC775" stroke-width="0.5"/>
+    <text x="438" y="634" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#854F0B">flag errors</text>
+    <text x="438" y="649" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">_error · _fh_violation</text>
+
+    <rect x="528" y="618" width="96" height="38" rx="6" fill="#fff" stroke="#FAC775" stroke-width="0.5"/>
+    <text x="576" y="634" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#854F0B">--stats</text>
+    <text x="576" y="649" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">throughput summary</text>
+
+    <line x1="330" y1="688" x2="330" y2="714" stroke="#888780" stroke-width="1" marker-end="url(#arr)"/>
+
+    <!-- OUTPUT -->
+    <rect x="200" y="714" width="260" height="44" rx="8" fill="#F1EFE8" stroke="#B4B2A9" stroke-width="0.5"/>
+    <text x="330" y="732" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="12" fill="#444441">results.jsonl</text>
+    <text x="330" y="750" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#888780">task_id · channel · send_at · body · cta · next_action</text>
+
+    <text x="330" y="775" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">imports from agent.py → preprocess_record · check_fair_housing · LLM_SYSTEM · build_prompt</text>
+  </svg>
+</div>
+
+<!-- STAGE DESCRIPTIONS -->
+<div class="stages">
+  <div class="stage">
+    <div class="stage-header">
+      <div class="stage-badge badge-blue">Stage 1</div>
+      <div class="stage-title">Deterministic preprocessing</div>
+      <div class="stage-tech">CPU-bound · ProcessPoolExecutor</div>
+    </div>
+    <div class="stage-body">
+      <p>All records are distributed across CPU cores in parallel. Each worker runs <code>preprocess_record()</code> — a pure Python function with no I/O — that resolves channel, horizon, send time, and next action.</p>
+      <p>Records with no consented channel return <code>decision: no_send</code> and exit here. Zero LLM cost for these. At ~9% no-send rate, this eliminates ~90,000 API calls per 1M records.</p>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="stage-header">
+      <div class="stage-badge badge-green">Stage 2</div>
+      <div class="stage-title">Async LLM generation</div>
+      <div class="stage-tech">I/O-bound · asyncio + Semaphore(30)</div>
+    </div>
+    <div class="stage-body">
+      <p><code>asyncio.gather()</code> fires all sendable records as concurrent tasks. A <code>Semaphore(30)</code> caps concurrent API calls to avoid rate limits. Before reaching the semaphore, each record checks a context-hash cache — identical property + channel + horizon + persona combinations are served from cache without an API call.</p>
+      <p>The LLM writes only the message body and subject. All routing decisions were made in Stage 1. On fair housing failure, one retry fires with violation context injected into the prompt.</p>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="stage-header">
+      <div class="stage-badge badge-amber">Stage 3</div>
+      <div class="stage-title">Post-process &amp; output</div>
+      <div class="stage-tech">CPU-bound · sequential</div>
+    </div>
+    <div class="stage-body">
+      <p>Results are assembled into output dicts, written line-by-line to the output JSONL file (or stdout if no <code>--output</code> is given). API errors and fair housing violations are flagged inline with <code>_error</code> and <code>_fair_housing_violation</code> keys. The <code>--stats</code> flag prints a throughput summary to stderr.</p>
+    </div>
+  </div>
+</div>
+
+<!-- IMPORTS -->
+<div class="imports">
+  <div class="imports-label">imports from agent.py</div>
+  <div class="imports-row">
+    <code>preprocess_record</code> — all 5 deterministic routing functions wrapped into one call<br>
+    <code>check_fair_housing</code> — regex scan for protected-class references and PII patterns<br>
+    <code>LLM_SYSTEM</code> — shared system prompt (copywriter persona + output rules)<br>
+    <code>build_prompt</code> — flattens preprocessed context into a key:value user prompt
+  </div>
+</div>
+
+<!-- KEY NUMBERS -->
+<div class="numbers">
+  <div class="num-card">
+    <div class="num-value">30</div>
+    <div class="num-label">max concurrent LLM calls</div>
+  </div>
+  <div class="num-card">
+    <div class="num-value">1×</div>
+    <div class="num-label">LLM call per record</div>
+  </div>
+  <div class="num-card">
+    <div class="num-value">~9%</div>
+    <div class="num-label">no-send rate (zero LLM cost)</div>
+  </div>
+  <div class="num-card">
+    <div class="num-value">5,854</div>
+    <div class="num-label">rec/sec preprocessing peak</div>
+  </div>
+</div>
+
+</body>
+</html>

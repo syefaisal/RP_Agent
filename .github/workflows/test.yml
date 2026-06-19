@@ -1,0 +1,68 @@
+# ─────────────────────────────────────────────────────────────
+# test.yml — runs on every pull request
+#
+# Steps:
+#   1. Install dependencies
+#   2. Run agent on sample.jsonl (smoke test — confirms LLM path works)
+#   3. Run preprocessing-only on edge_cases.jsonl (no LLM cost)
+#   4. Evaluate output against expected (must score ≥ 0.80)
+# ─────────────────────────────────────────────────────────────
+
+name: Test
+
+on:
+  pull_request:
+    branches: [main, staging]
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    name: Run tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      # ── Smoke test: agent on sample.jsonl (2 records, 2 LLM calls) ──
+      - name: Run agent on sample.jsonl
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          python agent.py sample.jsonl --output results_sample.jsonl
+          echo "Agent completed. Output:"
+          cat results_sample.jsonl
+
+      # ── Evaluate output — fail if score < 0.80 ──
+      - name: Evaluate sample output
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python evaluate.py sample.jsonl results_sample.jsonl --verbose
+
+      # ── Edge cases: preprocessing only (no LLM cost) ──
+      - name: Preprocess edge cases
+        run: |
+          python pipeline.py edge_cases.jsonl \
+            --preprocess-only \
+            --output preprocessed_edge_cases.jsonl
+
+      # ── Upload outputs as artifacts for inspection ──
+      - name: Upload test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-outputs-${{ github.sha }}
+          path: |
+            results_sample.jsonl
+            preprocessed_edge_cases.jsonl
+          retention-days: 7

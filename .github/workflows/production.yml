@@ -1,0 +1,184 @@
+# ─────────────────────────────────────────────────────────────
+# production.yml — manual deploy with required approval
+#
+# Triggered manually (workflow_dispatch) — never auto-deploys.
+# Promotes the :staging image to :latest in ECR.
+# No rebuild — the exact image that passed staging is promoted.
+#
+# Steps:
+#   1. Require approval from the "production-deploy" environment
+#   2. Retag :staging → :latest in ECR (no rebuild)
+#   3. Submit AWS Batch job pointing to the new :latest image
+#   4. Wait for Batch job to complete
+#   5. Tag the git commit with the release version
+#
+# Required secrets:
+#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
+#   AWS_ACCOUNT_ID, AWS_REGION,
+#   ANTHROPIC_API_KEY (stored in Secrets Manager — passed as env to Batch)
+#
+# Required GitHub environment:
+#   Name: "production-deploy"
+#   Protection rules: required reviewers (add team leads)
+# ─────────────────────────────────────────────────────────────
+
+name: Deploy to Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      input_s3_path:
+        description: "S3 path to input JSONL (e.g. s3://my-bucket/inputs/records.jsonl)"
+        required: true
+        type: string
+      dry_run:
+        description: "Dry run — preprocess only, no LLM calls"
+        required: false
+        default: false
+        type: boolean
+      confirm:
+        description: "Type DEPLOY to confirm production deployment"
+        required: true
+        type: string
+
+env:
+  AWS_REGION:       ${{ secrets.AWS_REGION }}
+  ECR_REPOSITORY:   messaging-pipeline
+  BATCH_JOB_QUEUE:  messaging-pipeline-prod
+  BATCH_JOB_DEF:    messaging-pipeline-prod
+
+jobs:
+  # ── Gate: manual confirmation check ──
+  validate:
+    name: Validate confirmation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check confirmation input
+        run: |
+          if [ "${{ github.event.inputs.confirm }}" != "DEPLOY" ]; then
+            echo "ERROR: Confirmation input must be exactly 'DEPLOY'. Got: '${{ github.event.inputs.confirm }}'"
+            exit 1
+          fi
+          echo "Confirmation validated."
+
+  # ── Deploy: requires approval from protected environment ──
+  deploy-production:
+    name: Promote image & submit Batch job
+    runs-on: ubuntu-latest
+    needs: validate
+    environment: production-deploy   # ← approval gate configured in GitHub Settings
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # ── AWS credentials ──
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id:     ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region:            ${{ secrets.AWS_REGION }}
+
+      # ── ECR login ──
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # ── Retag :staging → :latest (no rebuild) ──
+      - name: Promote staging image to production
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          # Pull the staging image manifest and retag as :latest + :YYYY-MM-DD
+          RELEASE_TAG=$(date +%Y-%m-%d)-${{ github.run_number }}
+
+          docker pull $ECR_REGISTRY/$ECR_REPOSITORY:staging
+          docker tag  $ECR_REGISTRY/$ECR_REPOSITORY:staging \
+                      $ECR_REGISTRY/$ECR_REPOSITORY:latest
+          docker tag  $ECR_REGISTRY/$ECR_REPOSITORY:staging \
+                      $ECR_REGISTRY/$ECR_REPOSITORY:$RELEASE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$RELEASE_TAG
+
+          echo "Promoted staging → latest ($RELEASE_TAG)"
+          echo "RELEASE_TAG=$RELEASE_TAG" >> $GITHUB_ENV
+
+      # ── Build Batch job command ──
+      - name: Build Batch job command
+        id: batch-cmd
+        run: |
+          OUTPUT_PATH="s3://${{ secrets.S3_BUCKET }}/outputs/$(date +%Y%m%d-%H%M%S)/"
+
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            CMD='["python", "run.py", "${{ github.event.inputs.input_s3_path }}", "--output", "'"$OUTPUT_PATH"'", "--preprocess-only", "--stats"]'
+          else
+            CMD='["python", "run.py", "${{ github.event.inputs.input_s3_path }}", "--output", "'"$OUTPUT_PATH"'", "--stats"]'
+          fi
+
+          echo "command=$CMD" >> $GITHUB_OUTPUT
+          echo "output_path=$OUTPUT_PATH" >> $GITHUB_OUTPUT
+
+      # ── Submit AWS Batch job ──
+      - name: Submit Batch job
+        id: submit-job
+        run: |
+          JOB_ID=$(aws batch submit-job \
+            --job-name "messaging-pipeline-${{ env.RELEASE_TAG }}" \
+            --job-queue ${{ env.BATCH_JOB_QUEUE }} \
+            --job-definition ${{ env.BATCH_JOB_DEF }} \
+            --container-overrides '{
+              "command": ${{ steps.batch-cmd.outputs.command }},
+              "environment": [
+                {"name": "ANTHROPIC_API_KEY_SECRET", "value": "messaging-pipeline/anthropic-key"}
+              ]
+            }' \
+            --query jobId \
+            --output text)
+
+          echo "Batch job submitted: $JOB_ID"
+          echo "JOB_ID=$JOB_ID" >> $GITHUB_ENV
+
+      # ── Wait for Batch job to complete ──
+      - name: Wait for Batch job
+        run: |
+          echo "Waiting for Batch job $JOB_ID..."
+          for i in $(seq 1 60); do
+            STATUS=$(aws batch describe-jobs \
+              --jobs $JOB_ID \
+              --query 'jobs[0].status' \
+              --output text)
+            echo "  [$i/60] Status: $STATUS"
+            if [ "$STATUS" = "SUCCEEDED" ]; then
+              echo "Batch job completed successfully."
+              break
+            elif [ "$STATUS" = "FAILED" ]; then
+              echo "ERROR: Batch job failed."
+              aws batch describe-jobs --jobs $JOB_ID --query 'jobs[0].statusReason'
+              exit 1
+            fi
+            sleep 30
+          done
+
+      # ── Tag the git commit with release version ──
+      - name: Tag release
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "release/${{ env.RELEASE_TAG }}" \
+            -m "Production deploy ${{ env.RELEASE_TAG }} — input: ${{ github.event.inputs.input_s3_path }}"
+          git push origin "release/${{ env.RELEASE_TAG }}"
+
+      # ── Summary ──
+      - name: Print deployment summary
+        run: |
+          echo "========================================"
+          echo " Production Deployment Complete"
+          echo "========================================"
+          echo " Release:    ${{ env.RELEASE_TAG }}"
+          echo " Image:      :latest (${{ env.RELEASE_TAG }})"
+          echo " Batch job:  ${{ env.JOB_ID }}"
+          echo " Input:      ${{ github.event.inputs.input_s3_path }}"
+          echo " Output:     ${{ steps.batch-cmd.outputs.output_path }}"
+          echo " Dry run:    ${{ github.event.inputs.dry_run }}"
+          echo "========================================"

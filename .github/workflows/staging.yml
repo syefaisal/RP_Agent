@@ -1,0 +1,112 @@
+# ─────────────────────────────────────────────────────────────
+# staging.yml — auto-deploys on every merge to main
+#
+# Steps:
+#   1. Build Docker image
+#   2. Push to ECR (tagged with git SHA + :staging)
+#   3. Deploy to ECS Fargate staging cluster
+#   4. Run smoke test against staging output
+#
+# Required secrets:
+#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
+#   AWS_ACCOUNT_ID, AWS_REGION,
+#   ANTHROPIC_API_KEY
+# ─────────────────────────────────────────────────────────────
+
+name: Deploy to Staging
+
+on:
+  push:
+    branches: [main]
+
+env:
+  AWS_REGION:        ${{ secrets.AWS_REGION }}
+  ECR_REPOSITORY:    messaging-pipeline
+  ECS_CLUSTER:       messaging-staging
+  ECS_SERVICE:       messaging-pipeline-staging
+  CONTAINER_NAME:    messaging-pipeline
+
+jobs:
+  deploy-staging:
+    name: Build & deploy to staging
+    runs-on: ubuntu-latest
+    environment: staging
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # ── AWS credentials ──
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id:     ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region:            ${{ secrets.AWS_REGION }}
+
+      # ── ECR login ──
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # ── Build & push Docker image ──
+      - name: Build, tag, and push image to ECR
+        id: build-image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG:    ${{ github.sha }}
+        run: |
+          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
+          docker tag $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG \
+                     $ECR_REGISTRY/$ECR_REPOSITORY:staging
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:staging
+          echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
+
+      # ── Update ECS task definition with new image ──
+      - name: Download current ECS task definition
+        run: |
+          aws ecs describe-task-definition \
+            --task-definition messaging-pipeline-staging \
+            --query taskDefinition \
+            > task-def-staging.json
+
+      - name: Inject new image into task definition
+        id: task-def
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: task-def-staging.json
+          container-name:  ${{ env.CONTAINER_NAME }}
+          image:           ${{ steps.build-image.outputs.image }}
+
+      # ── Deploy to ECS Fargate staging ──
+      - name: Deploy to ECS staging
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v1
+        with:
+          task-definition: ${{ steps.task-def.outputs.task-definition }}
+          service:         ${{ env.ECS_SERVICE }}
+          cluster:         ${{ env.ECS_CLUSTER }}
+          wait-for-service-stability: true
+
+      # ── Post-deploy smoke test ──
+      - name: Set up Python for smoke test
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Staging smoke test (preprocess-only, no LLM cost)
+        run: |
+          python pipeline.py edge_cases.jsonl \
+            --preprocess-only \
+            --output staging_smoke.jsonl
+          echo "Staging smoke test passed — $(wc -l < staging_smoke.jsonl) records preprocessed"
+
+      - name: Notify on failure
+        if: failure()
+        run: |
+          echo "Staging deploy failed for commit ${{ github.sha }}"
+          echo "Check logs at: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
