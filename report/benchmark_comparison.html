@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Pipeline Benchmark Comparison — 10k vs 100k vs 1M</title>
+<title>Pipeline Benchmark Comparison — Full Optimization Journey</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -27,13 +27,62 @@
     padding: 14px 14px 12px;
     text-align: center;
   }
-  .card.highlighted { border: 1.5px solid #378ADD; }
+  .card.highlighted { border: 1.5px solid #1D9E75; }
   .card.dimmed { opacity: 0.55; }
+  .card.danger { border: 1.5px solid #993C1D; }
   .card-label { font-size: 11px; color: #73726c; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px; }
   .card-value { font-size: 26px; font-weight: 500; color: #1a1a18; }
   .card-sub { font-size: 11px; color: #73726c; margin-top: 4px; }
   .card-divider { border-top: 0.5px solid rgba(0,0,0,0.1); margin: 10px 0; }
   .card-stat { font-size: 12px; color: #444; }
+
+  /* Timeline */
+  .timeline {
+    background: #fff;
+    border-radius: 10px;
+    border: 0.5px solid rgba(0,0,0,0.12);
+    padding: 16px 18px;
+    margin-bottom: 20px;
+    overflow-x: auto;
+  }
+  .timeline-title { font-size: 13px; color: #73726c; font-weight: 500; margin-bottom: 14px; }
+  .timeline-row {
+    display: flex;
+    gap: 0;
+    align-items: flex-start;
+    min-width: 520px;
+  }
+  .tl-step {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    position: relative;
+    padding-bottom: 8px;
+  }
+  .tl-line {
+    position: absolute;
+    top: 14px;
+    left: 50%;
+    width: 100%;
+    height: 2px;
+    background: rgba(0,0,0,0.1);
+    z-index: 0;
+  }
+  .tl-step:last-child .tl-line { display: none; }
+  .tl-dot {
+    width: 28px; height: 28px;
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 600;
+    color: #fff;
+    position: relative; z-index: 1;
+    flex-shrink: 0;
+    margin-bottom: 8px;
+  }
+  .tl-label { font-size: 10px; color: #73726c; text-align: center; line-height: 1.3; margin-bottom: 4px; }
+  .tl-value { font-size: 13px; font-weight: 500; text-align: center; }
+  .tl-rec { font-size: 10px; color: #73726c; text-align: center; }
 
   /* Charts */
   .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 28px; }
@@ -42,7 +91,7 @@
   .legend { display: flex; gap: 14px; margin-bottom: 10px; flex-wrap: wrap; }
   .legend-item { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #73726c; }
   .legend-swatch { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
-  .chart-wrap { position: relative; width: 100%; height: 200px; }
+  .chart-wrap { position: relative; width: 100%; height: 220px; }
 
   /* Table */
   .table-box {
@@ -54,22 +103,25 @@
     overflow-x: auto;
   }
   .table-title { font-size: 13px; color: #73726c; font-weight: 500; margin-bottom: 12px; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; min-width: 700px; }
   th {
-    text-align: right; padding: 6px 0; color: #73726c; font-weight: 400;
+    text-align: right; padding: 6px 8px; color: #73726c; font-weight: 400;
     border-bottom: 0.5px solid rgba(0,0,0,0.1);
+    white-space: nowrap;
   }
   th:first-child { text-align: left; }
-  td { text-align: right; padding: 7px 0; border-bottom: 0.5px solid rgba(0,0,0,0.06); }
+  td { text-align: right; padding: 7px 8px; border-bottom: 0.5px solid rgba(0,0,0,0.06); white-space: nowrap; }
   td:first-child { text-align: left; color: #73726c; }
   td.bold { font-weight: 500; }
   td.dim { color: #73726c; }
   td.warn { color: #993C1D; font-weight: 500; }
   td.up { color: #0F6E56; font-weight: 500; }
   td.down { color: #993C1D; }
+  td.best { color: #0F6E56; font-weight: 600; background: rgba(29,158,117,0.06); }
+  th.best-col { background: rgba(29,158,117,0.06); }
 
   /* Footer cards */
-  .footer-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .footer-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
   .footer-card {
     background: #efefed;
     border-radius: 8px;
@@ -90,74 +142,111 @@
 </head>
 <body>
 
-<h1>Pipeline Benchmark Comparison</h1>
-<p class="subtitle">Deterministic preprocessing only — no LLM calls · <code>--preprocess-only</code></p>
+<h1>Pipeline Benchmark — Full Optimization Journey</h1>
+<p class="subtitle">Deterministic preprocessing only — no LLM calls · <code>--preprocess-only</code> · 6 runs across 3 scale points</p>
 
-<p class="section-label">summary</p>
+<p class="section-label">highlights</p>
 <div class="cards">
   <div class="card">
-    <div class="card-label">10k records</div>
-    <div class="card-value">0.5s</div>
-    <div class="card-sub">wall time</div>
+    <div class="card-label">100k sweet spot</div>
+    <div class="card-value">5,854</div>
+    <div class="card-sub">rec/sec · peak throughput</div>
     <div class="card-divider"></div>
-    <div class="card-stat">3,960 rec/s · 69% cpu</div>
-  </div>
-  <div class="card">
-    <div class="card-label">100k records</div>
-    <div class="card-value">17s</div>
-    <div class="card-sub">wall time</div>
-    <div class="card-divider"></div>
-    <div class="card-stat">5,854 rec/s · 152% cpu</div>
+    <div class="card-stat">17s wall · 152% CPU</div>
   </div>
   <div class="card dimmed">
-    <div class="card-label">1M · before fix</div>
-    <div class="card-value">6m 10s</div>
-    <div class="card-sub">stdout bottleneck</div>
+    <div class="card-label">1M worst — stdout bug</div>
+    <div class="card-value">6:10</div>
+    <div class="card-sub">wall time · 2,703 rec/s</div>
     <div class="card-divider"></div>
-    <div class="card-stat">2,703 rec/s · 77% cpu</div>
+    <div class="card-stat">terminal rendering at scale</div>
+  </div>
+  <div class="card danger">
+    <div class="card-label">1M regression — @traceable</div>
+    <div class="card-value">6:44</div>
+    <div class="card-sub">wall time · 2,480 rec/s</div>
+    <div class="card-divider"></div>
+    <div class="card-stat">decorator overhead × 1M calls</div>
   </div>
   <div class="card highlighted">
-    <div class="card-label">1M · after fix</div>
-    <div class="card-value">3m 54s</div>
-    <div class="card-sub">37% faster</div>
+    <div class="card-label">1M final — v2</div>
+    <div class="card-value">3:25</div>
+    <div class="card-sub">wall time · new best</div>
     <div class="card-divider"></div>
-    <div class="card-stat">4,268 rec/s · 108% cpu</div>
+    <div class="card-stat">4,874 rec/s · 92% CPU</div>
+  </div>
+</div>
+
+<!-- 1M Timeline -->
+<div class="timeline">
+  <div class="timeline-title">1M record optimization timeline</div>
+  <div class="timeline-row">
+    <div class="tl-step">
+      <div class="tl-line"></div>
+      <div class="tl-dot" style="background:#73726c;">①</div>
+      <div class="tl-label">stdout<br>bug</div>
+      <div class="tl-value" style="color:#993C1D;">6:10</div>
+      <div class="tl-rec">2,703 rec/s</div>
+    </div>
+    <div class="tl-step">
+      <div class="tl-line"></div>
+      <div class="tl-dot" style="background:#3266ad;">②</div>
+      <div class="tl-label">stdout<br>fix</div>
+      <div class="tl-value">3:54</div>
+      <div class="tl-rec">4,268 rec/s</div>
+    </div>
+    <div class="tl-step">
+      <div class="tl-line"></div>
+      <div class="tl-dot" style="background:#D85A30;">③</div>
+      <div class="tl-label">@traceable<br>regression</div>
+      <div class="tl-value" style="color:#993C1D;">6:44</div>
+      <div class="tl-rec">2,480 rec/s</div>
+    </div>
+    <div class="tl-step">
+      <div class="tl-dot" style="background:#1D9E75;">④</div>
+      <div class="tl-label">v2 final<br>(chunksize + no decorator)</div>
+      <div class="tl-value" style="color:#0F6E56;font-weight:600;">3:25</div>
+      <div class="tl-rec" style="color:#0F6E56;">4,874 rec/s ★</div>
+    </div>
   </div>
 </div>
 
 <div class="charts">
   <div class="chart-box">
-    <div class="chart-title">records per second</div>
+    <div class="chart-title">records per second — all runs</div>
     <div class="legend">
       <span class="legend-item"><span class="legend-swatch" style="background:#1D9E75;"></span>healthy</span>
       <span class="legend-item"><span class="legend-swatch" style="background:#D85A30;"></span>degraded</span>
+      <span class="legend-item"><span class="legend-swatch" style="background:#73726c;"></span>neutral</span>
     </div>
     <div class="chart-wrap">
-      <canvas id="tputChart" role="img" aria-label="Records per second: 10k=3960, 100k=5854, 1M before=2703, 1M after=4268"></canvas>
+      <canvas id="tputChart" role="img" aria-label="Records per second across all 6 benchmark runs"></canvas>
     </div>
   </div>
   <div class="chart-box">
-    <div class="chart-title">user vs system CPU time (seconds)</div>
+    <div class="chart-title">user vs system CPU — 1M variants (seconds)</div>
     <div class="legend">
       <span class="legend-item"><span class="legend-swatch" style="background:#3266ad;"></span>user</span>
       <span class="legend-item"><span class="legend-swatch" style="background:#73726c;"></span>system</span>
     </div>
     <div class="chart-wrap">
-      <canvas id="cpuChart" role="img" aria-label="User and system CPU seconds across benchmark runs"></canvas>
+      <canvas id="cpuChart" role="img" aria-label="User and system CPU seconds for 1M variants"></canvas>
     </div>
   </div>
 </div>
 
 <div class="table-box">
-  <div class="table-title">full breakdown</div>
+  <div class="table-title">full breakdown — all 6 runs</div>
   <table>
     <thead>
       <tr>
-        <th style="width:22%;">metric</th>
-        <th style="width:19%;">10k</th>
-        <th style="width:19%;">100k</th>
-        <th style="width:20%;">1M (before)</th>
-        <th style="width:20%;">1M (after)</th>
+        <th style="width:14%;">metric</th>
+        <th>10k</th>
+        <th>100k</th>
+        <th>1M stdout bug</th>
+        <th>1M stdout fix</th>
+        <th>1M @traceable</th>
+        <th class="best-col">1M v2 final ★</th>
       </tr>
     </thead>
     <tbody>
@@ -165,22 +254,28 @@
         <td>wall time</td>
         <td>0.50s</td>
         <td>17.08s</td>
-        <td class="dim">369.85s</td>
-        <td class="bold">234.36s</td>
+        <td class="warn">369.85s</td>
+        <td>234.36s</td>
+        <td class="warn">403.80s</td>
+        <td class="best">205.17s</td>
       </tr>
       <tr>
         <td>user CPU</td>
         <td>0.27s</td>
         <td>20.24s</td>
         <td class="dim">153.97s</td>
-        <td>146.12s</td>
+        <td class="dim">146.12s</td>
+        <td class="warn">439.39s ⚠</td>
+        <td class="best">68.92s</td>
       </tr>
       <tr>
         <td>system CPU</td>
         <td>0.08s</td>
         <td>5.81s</td>
-        <td class="dim">133.73s</td>
-        <td class="bold">107.66s</td>
+        <td class="warn">133.73s</td>
+        <td class="dim">107.66s</td>
+        <td class="dim">192.95s</td>
+        <td class="dim">121.11s</td>
       </tr>
       <tr>
         <td>sys / user ratio</td>
@@ -188,6 +283,8 @@
         <td>0.29×</td>
         <td class="warn">0.87× ⚠</td>
         <td>0.74×</td>
+        <td class="warn">0.44×</td>
+        <td class="best">1.76× ✓</td>
       </tr>
       <tr>
         <td>CPU%</td>
@@ -195,6 +292,8 @@
         <td class="bold">152%</td>
         <td class="dim">77%</td>
         <td>108%</td>
+        <td>156%</td>
+        <td class="dim">92%</td>
       </tr>
       <tr>
         <td>rec / sec</td>
@@ -202,20 +301,26 @@
         <td class="up">5,854 ↑</td>
         <td class="down">2,703 ↓</td>
         <td class="up">4,268 ↑</td>
+        <td class="down">2,480 ↓</td>
+        <td class="best">4,874 ↑</td>
       </tr>
       <tr>
-        <td>no-send %</td>
-        <td class="dim">—</td>
-        <td class="dim">—</td>
-        <td class="dim">—</td>
-        <td>9.0% (90,451)</td>
+        <td>wall (mm:ss)</td>
+        <td class="dim">0:01</td>
+        <td class="dim">0:17</td>
+        <td class="warn">6:10</td>
+        <td class="dim">3:54</td>
+        <td class="warn">6:44</td>
+        <td class="best">3:25</td>
       </tr>
       <tr>
         <td>bottleneck</td>
         <td class="dim">startup</td>
         <td class="dim">CPU sweet spot</td>
         <td class="dim">stdout I/O</td>
-        <td class="dim">IPC + file I/O</td>
+        <td class="dim">IPC + disk</td>
+        <td class="dim">decorator overhead</td>
+        <td class="dim">disk I/O (floor)</td>
       </tr>
     </tbody>
   </table>
@@ -223,26 +328,32 @@
 
 <div class="footer-grid">
   <div class="footer-card">
-    <div class="footer-card-title">fix impact</div>
-    <div class="footer-card-body">135s saved · 37% wall time reduction · system time down 26s. Root cause: <code>print(line)</code> running on every record alongside file write, forcing terminal rendering of 1M JSON lines.</div>
+    <div class="footer-card-title">fix #1 — stdout double-write</div>
+    <div class="footer-card-body"><code>print(line)</code> + <code>out_fh.write()</code> ran on every record. Terminal rendering forced 133s system time at 77% CPU. Fix: write to file OR stdout. Saved 135s (37% faster).</div>
   </div>
   <div class="footer-card">
-    <div class="footer-card-title">remaining gap vs 100k</div>
-    <div class="footer-card-body">IPC overhead shipping 1M records in/out of <code>ProcessPoolExecutor</code> workers — unavoidable in this architecture. 100k remains the multiprocessing sweet spot at 5,854 rec/s.</div>
+    <div class="footer-card-title">fix #2 — @traceable regression</div>
+    <div class="footer-card-body">Decorator on <code>preprocess_record</code> tripled user time (146→439s). Called 1M× in multiprocessing workers where LangSmith context can't propagate anyway. Removed it — user time collapsed to 69s.</div>
+  </div>
+  <div class="footer-card">
+    <div class="footer-card-title">v2 sys/user = 1.76× — disk floor</div>
+    <div class="footer-card-body">System now exceeds user time. Adaptive chunksize eliminated IPC serialization overhead. Remaining cost is pure disk I/O for 1M JSON records — the irreducible floor. 100k remains sweet spot at 5,854 rec/s.</div>
   </div>
 </div>
 
 <script>
-const labels = ['10k', '100k', '1M before', '1M after'];
+const allLabels = ['10k', '100k', '1M stdout bug', '1M stdout fix', '1M @traceable', '1M v2 final'];
+const tputData  = [3960, 5854, 2703, 4268, 2480, 4874];
+const tputColors = ['#1D9E75', '#1D9E75', '#D85A30', '#3266ad', '#D85A30', '#1D9E75'];
 
 new Chart(document.getElementById('tputChart'), {
   type: 'bar',
   data: {
-    labels,
+    labels: allLabels,
     datasets: [{
       label: 'rec/sec',
-      data: [3960, 5854, 2703, 4268],
-      backgroundColor: ['#1D9E75', '#1D9E75', '#D85A30', '#1D9E75'],
+      data: tputData,
+      backgroundColor: tputColors,
       borderWidth: 0,
       borderRadius: 4,
     }]
@@ -250,9 +361,16 @@ new Chart(document.getElementById('tputChart'), {
   options: {
     responsive: true,
     maintainAspectRatio: false,
-    plugins: { legend: { display: false } },
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        callbacks: {
+          label: ctx => ` ${ctx.parsed.y.toLocaleString()} rec/sec`
+        }
+      }
+    },
     scales: {
-      x: { grid: { display: false }, ticks: { color: '#888', font: { size: 11 } } },
+      x: { grid: { display: false }, ticks: { color: '#888', font: { size: 10 }, maxRotation: 35, minRotation: 25 } },
       y: {
         ticks: { color: '#888', font: { size: 11 }, callback: v => v.toLocaleString() },
         grid: { color: 'rgba(0,0,0,0.06)' }
@@ -261,21 +379,23 @@ new Chart(document.getElementById('tputChart'), {
   }
 });
 
+// CPU breakdown — 1M variants only (the interesting story)
+const cpuLabels = ['1M stdout bug', '1M stdout fix', '1M @traceable', '1M v2 final'];
 new Chart(document.getElementById('cpuChart'), {
   type: 'bar',
   data: {
-    labels,
+    labels: cpuLabels,
     datasets: [
       {
         label: 'user',
-        data: [0.27, 20.24, 153.97, 146.12],
+        data: [153.97, 146.12, 439.39, 68.92],
         backgroundColor: '#3266ad',
         borderWidth: 0,
         borderRadius: 4,
       },
       {
         label: 'system',
-        data: [0.08, 5.81, 133.73, 107.66],
+        data: [133.73, 107.66, 192.95, 121.11],
         backgroundColor: '#73726c',
         borderWidth: 0,
         borderRadius: 4,
@@ -285,9 +405,16 @@ new Chart(document.getElementById('cpuChart'), {
   options: {
     responsive: true,
     maintainAspectRatio: false,
-    plugins: { legend: { display: false } },
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        callbacks: {
+          label: ctx => ` ${ctx.dataset.label}: ${ctx.parsed.y}s`
+        }
+      }
+    },
     scales: {
-      x: { grid: { display: false }, ticks: { color: '#888', font: { size: 11 } } },
+      x: { grid: { display: false }, ticks: { color: '#888', font: { size: 10 }, maxRotation: 25, minRotation: 15 } },
       y: {
         ticks: { color: '#888', font: { size: 11 }, callback: v => v + 's' },
         grid: { color: 'rgba(0,0,0,0.06)' }

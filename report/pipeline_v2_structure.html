@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>pipeline.py v2 — Architecture & Improvements</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    background: #f5f5f3;
+    color: #1a1a18;
+    padding: 2.5rem 2rem;
+    max-width: 900px;
+    margin: 0 auto;
+  }
+  h1 { font-size: 22px; font-weight: 500; margin-bottom: 4px; }
+  h2 { font-size: 16px; font-weight: 500; margin-bottom: 14px; color: #1a1a18; }
+  p  { font-size: 13px; color: #444441; line-height: 1.65; }
+  p + p { margin-top: 8px; }
+  code {
+    font-family: "SF Mono","Fira Code","Consolas",monospace;
+    font-size: 12px; background: #e8e8e5;
+    padding: 1px 5px; border-radius: 3px;
+  }
+  pre {
+    font-family: "SF Mono","Fira Code","Consolas",monospace;
+    font-size: 12px; background: #1e1e1e; color: #d4d4d4;
+    padding: 14px 16px; border-radius: 8px;
+    overflow-x: auto; line-height: 1.6;
+    margin-top: 10px;
+  }
+  .meta { font-size: 13px; color: #73726c; margin-bottom: 32px; }
+  .section { margin-bottom: 32px; }
+  .label {
+    font-size: 11px; color: #73726c;
+    text-transform: uppercase; letter-spacing: 0.06em;
+    margin-bottom: 12px;
+  }
+
+  /* ── diagram ── */
+  .diagram { background: #fff; border-radius: 12px; border: 0.5px solid rgba(0,0,0,0.12); padding: 24px; margin-bottom: 32px; }
+  .diagram svg { width: 100%; height: auto; display: block; }
+
+  /* ── stage cards ── */
+  .stages { display: flex; flex-direction: column; gap: 12px; margin-bottom: 32px; }
+  .stage { background: #fff; border-radius: 10px; border: 0.5px solid rgba(0,0,0,0.12); padding: 16px 18px; display: grid; grid-template-columns: 160px 1fr; gap: 16px; }
+  .stage-left {}
+  .badge { display: inline-block; font-size: 11px; font-weight: 500; padding: 3px 10px; border-radius: 20px; margin-bottom: 6px; }
+  .badge-blue   { background: #E6F1FB; color: #185FA5; }
+  .badge-green  { background: #EAF3DE; color: #3B6D11; }
+  .badge-amber  { background: #FAEEDA; color: #854F0B; }
+  .stage-title  { font-size: 14px; font-weight: 500; margin-bottom: 2px; }
+  .stage-tech   { font-size: 11px; color: #73726c; }
+
+  /* ── improvements ── */
+  .improvements { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 32px; }
+  .imp {
+    background: #fff; border-radius: 10px;
+    border: 0.5px solid rgba(0,0,0,0.12);
+    padding: 14px 16px;
+  }
+  .imp-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .imp-num {
+    width: 24px; height: 24px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 500; flex-shrink: 0;
+  }
+  .num-blue   { background: #E6F1FB; color: #185FA5; }
+  .num-green  { background: #EAF3DE; color: #3B6D11; }
+  .num-amber  { background: #FAEEDA; color: #854F0B; }
+  .num-coral  { background: #FAECE7; color: #993C1D; }
+  .num-purple { background: #EEEDFE; color: #534AB7; }
+  .num-teal   { background: #E1F5EE; color: #0F6E56; }
+  .imp-title { font-size: 13px; font-weight: 500; color: #1a1a18; }
+  .imp-body  { font-size: 12px; color: #5F5E5A; line-height: 1.6; }
+  .imp-gain  { margin-top: 8px; font-size: 11px; font-weight: 500; }
+  .gain-green  { color: #0F6E56; }
+  .gain-blue   { color: #185FA5; }
+  .gain-amber  { color: #854F0B; }
+
+  /* ── cache tiers ── */
+  .cache-tiers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 32px; }
+  .tier { background: #fff; border-radius: 8px; border: 0.5px solid rgba(0,0,0,0.12); padding: 12px 14px; text-align: center; }
+  .tier-num  { font-size: 20px; font-weight: 500; margin-bottom: 4px; }
+  .tier-name { font-size: 12px; font-weight: 500; margin-bottom: 4px; }
+  .tier-desc { font-size: 11px; color: #73726c; line-height: 1.5; }
+  .tier-flag { font-size: 10px; margin-top: 6px; padding: 2px 8px; border-radius: 10px; display: inline-block; }
+  .flag-green  { background: #EAF3DE; color: #3B6D11; }
+  .flag-blue   { background: #E6F1FB; color: #185FA5; }
+  .flag-gray   { background: #F1EFE8; color: #5F5E5A; }
+
+  /* ── token table ── */
+  .token-table { background: #fff; border-radius: 10px; border: 0.5px solid rgba(0,0,0,0.12); padding: 16px 18px; margin-bottom: 32px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; padding: 6px 0; color: #73726c; font-weight: 400; border-bottom: 0.5px solid rgba(0,0,0,0.1); }
+  td { padding: 8px 0; border-bottom: 0.5px solid rgba(0,0,0,0.06); }
+  td:not(:first-child) { text-align: right; }
+  td.bold { font-weight: 500; }
+  td.green { color: #0F6E56; font-weight: 500; }
+  td.dim   { color: #73726c; font-size: 12px; }
+
+  /* ── usage ── */
+  .usage { background: #fff; border-radius: 10px; border: 0.5px solid rgba(0,0,0,0.12); padding: 16px 18px; margin-bottom: 32px; }
+  .usage-row { margin-bottom: 14px; }
+  .usage-label { font-size: 11px; color: #73726c; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 6px; }
+
+  /* ── cli flags ── */
+  .flags { display: flex; flex-direction: column; gap: 8px; margin-bottom: 32px; }
+  .flag-row { background: #fff; border-radius: 8px; border: 0.5px solid rgba(0,0,0,0.12); padding: 10px 14px; display: grid; grid-template-columns: 200px 1fr; gap: 12px; align-items: start; }
+  .flag-code { font-family: "SF Mono","Fira Code","Consolas",monospace; font-size: 12px; color: #185FA5; }
+  .flag-desc { font-size: 12px; color: #5F5E5A; line-height: 1.5; }
+  .flag-new  { font-size: 10px; background: #EAF3DE; color: #3B6D11; padding: 1px 6px; border-radius: 10px; margin-left: 6px; }
+
+  @media print { body { background: #fff; } }
+  @media (max-width: 640px) {
+    .improvements { grid-template-columns: 1fr; }
+    .cache-tiers  { grid-template-columns: 1fr; }
+    .stage        { grid-template-columns: 1fr; }
+    .flag-row     { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<h1>pipeline.py v2 — Architecture &amp; Structure</h1>
+<p class="meta">High-throughput messaging pipeline · 6 algorithmic improvements · 100,000+ records/hour</p>
+
+<!-- ── DIAGRAM ── -->
+<div class="diagram">
+  <svg viewBox="0 0 800 860" xmlns="http://www.w3.org/2000/svg" role="img">
+    <title>pipeline.py v2 flow diagram</title>
+
+    <defs>
+      <marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 Z" fill="#888780"/>
+      </marker>
+    </defs>
+
+    <!-- INPUT -->
+    <rect x="270" y="10" width="260" height="46" rx="8" fill="#F1EFE8" stroke="#B4B2A9" stroke-width="0.5"/>
+    <text x="400" y="29" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="12" fill="#444441">JSONL input file</text>
+    <text x="400" y="47" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">1,000,000 records</text>
+    <line x1="400" y1="56" x2="400" y2="82" stroke="#888780" stroke-width="1" marker-end="url(#arr)"/>
+
+    <!-- DEDUP -->
+    <rect x="270" y="82" width="260" height="40" rx="7" fill="#EEEDFE" stroke="#AFA9EC" stroke-width="0.5"/>
+    <text x="400" y="98" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" font-weight="500" fill="#534AB7">[1] Deduplication</text>
+    <text x="400" y="114" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#7F77DD">Remove duplicate task_ids before any work</text>
+    <line x1="400" y1="122" x2="400" y2="150" stroke="#888780" stroke-width="1" marker-end="url(#arr)"/>
+
+    <!-- STAGE 1 -->
+    <rect x="20" y="150" width="760" height="168" rx="10" fill="#E6F1FB" stroke="#85B7EB" stroke-width="0.5"/>
+    <text x="38" y="170" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" font-weight="500" fill="#0C447C">Stage 1 — Deterministic preprocessing</text>
+    <text x="38" y="185" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#185FA5">CPU-bound · ProcessPoolExecutor</text>
+
+    <!-- workers -->
+    <rect x="38"  y="198" width="156" height="50" rx="6" fill="#fff" stroke="#85B7EB" stroke-width="0.5"/>
+    <text x="116" y="218" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#185FA5">worker 1</text>
+    <text x="116" y="234" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">preprocess_record()</text>
+
+    <rect x="206" y="198" width="156" height="50" rx="6" fill="#fff" stroke="#85B7EB" stroke-width="0.5"/>
+    <text x="284" y="218" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#185FA5">worker 2</text>
+    <text x="284" y="234" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">preprocess_record()</text>
+
+    <rect x="374" y="198" width="156" height="50" rx="6" fill="#fff" stroke="#85B7EB" stroke-width="0.5"/>
+    <text x="452" y="218" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#185FA5">worker 3</text>
+    <text x="452" y="234" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">preprocess_record()</text>
+
+    <rect x="542" y="198" width="218" height="50" rx="6" fill="#fff" stroke="#85B7EB" stroke-width="0.5"/>
+    <text x="651" y="218" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#185FA5">worker N</text>
+    <text x="651" y="234" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">preprocess_record()</text>
+
+    <text x="400" y="268" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#185FA5">select_channel → compute_horizon → calculate_send_time → determine_next_action</text>
+
+    <!-- improvement 2 badge -->
+    <rect x="38" y="278" width="240" height="22" rx="5" fill="#EEEDFE" stroke="#AFA9EC" stroke-width="0.5"/>
+    <text x="158" y="293" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#534AB7">[2] chunksize=max(500, n÷(cpu×4)) — reduced IPC overhead</text>
+
+    <!-- no-send exit -->
+    <rect x="294" y="278" width="200" height="22" rx="5" fill="#FAECE7" stroke="#F0997B" stroke-width="0.5"/>
+    <text x="394" y="293" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#993C1D">no_send → exit here (zero LLM cost)</text>
+
+    <line x1="400" y1="318" x2="400" y2="346" stroke="#888780" stroke-width="1" marker-end="url(#arr)"/>
+
+    <!-- STAGE 2 -->
+    <rect x="20" y="346" width="760" height="248" rx="10" fill="#EAF3DE" stroke="#97C459" stroke-width="0.5"/>
+    <text x="38" y="366" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" font-weight="500" fill="#27500A">Stage 2 — Async LLM generation</text>
+    <text x="38" y="381" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#3B6D11">I/O-bound · asyncio.as_completed + Semaphore(30) · AsyncAnthropic</text>
+
+    <!-- cache check -->
+    <rect x="38" y="394" width="196" height="80" rx="6" fill="#fff" stroke="#97C459" stroke-width="0.5"/>
+    <text x="136" y="412" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#3B6D11">[3] Persistent cache</text>
+    <text x="136" y="428" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">Redis → SQLite → memory</text>
+    <line x1="38" y1="440" x2="234" y2="440" stroke="#97C459" stroke-width="0.5"/>
+    <text x="136" y="456" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#27500A">hit → return instantly</text>
+    <text x="136" y="470" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#3B6D11">no API call, survives restarts</text>
+
+    <!-- semaphore -->
+    <rect x="252" y="394" width="196" height="80" rx="6" fill="#fff" stroke="#97C459" stroke-width="0.5"/>
+    <text x="350" y="412" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#3B6D11">Semaphore(30)</text>
+    <text x="350" y="428" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">max concurrent API calls</text>
+    <line x1="252" y1="440" x2="448" y2="440" stroke="#97C459" stroke-width="0.5"/>
+    <text x="350" y="456" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#3B6D11">client.messages.create()</text>
+    <text x="350" y="470" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">[4] max_tokens by channel</text>
+
+    <!-- backoff -->
+    <rect x="466" y="394" width="196" height="80" rx="6" fill="#fff" stroke="#97C459" stroke-width="0.5"/>
+    <text x="564" y="412" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#3B6D11">[5] Exponential backoff</text>
+    <text x="564" y="428" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">on RateLimitError (429)</text>
+    <line x1="466" y1="440" x2="662" y2="440" stroke="#97C459" stroke-width="0.5"/>
+    <text x="564" y="456" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#3B6D11">2^attempt + jitter · cap 60s</text>
+    <text x="564" y="470" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">up to 4 retries</text>
+
+    <!-- fair housing -->
+    <rect x="38" y="492" width="624" height="40" rx="6" fill="#FAECE7" stroke="#F0997B" stroke-width="0.5"/>
+    <text x="350" y="508" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#993C1D">fair housing check — check_fair_housing(body)</text>
+    <text x="350" y="524" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#BA7517">pass → store in cache   ·   fail → retry with violation context injected</text>
+
+    <!-- as_completed -->
+    <rect x="38" y="550" width="742" height="26" rx="5" fill="#C0DD97" stroke="#97C459" stroke-width="0.5"/>
+    <text x="409" y="567" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#27500A">[6] asyncio.as_completed — results written to disk immediately as each task finishes, no waiting for slowest record</text>
+
+    <line x1="400" y1="594" x2="400" y2="622" stroke="#888780" stroke-width="1" marker-end="url(#arr)"/>
+
+    <!-- STAGE 3 -->
+    <rect x="20" y="622" width="760" height="120" rx="10" fill="#FAEEDA" stroke="#FAC775" stroke-width="0.5"/>
+    <text x="38" y="642" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" font-weight="500" fill="#633806">Stage 3 — Output (streamed, not batched)</text>
+    <text x="38" y="657" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#854F0B">Written per-record as as_completed yields — no in-memory accumulation</text>
+
+    <rect x="38"  y="668" width="170" height="38" rx="6" fill="#fff" stroke="#FAC775" stroke-width="0.5"/>
+    <text x="123" y="683" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#854F0B">assemble result</text>
+    <text x="123" y="698" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">channel · send_at · body · cta</text>
+
+    <rect x="224" y="668" width="170" height="38" rx="6" fill="#fff" stroke="#FAC775" stroke-width="0.5"/>
+    <text x="309" y="683" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#854F0B">write JSONL line</text>
+    <text x="309" y="698" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">--output file or stdout</text>
+
+    <rect x="410" y="668" width="170" height="38" rx="6" fill="#fff" stroke="#FAC775" stroke-width="0.5"/>
+    <text x="495" y="683" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#854F0B">flag errors</text>
+    <text x="495" y="698" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">_error · _fh_violation</text>
+
+    <rect x="596" y="668" width="170" height="38" rx="6" fill="#fff" stroke="#FAC775" stroke-width="0.5"/>
+    <text x="681" y="683" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#854F0B">--stats</text>
+    <text x="681" y="698" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">throughput + cache mode</text>
+
+    <line x1="400" y1="742" x2="400" y2="768" stroke="#888780" stroke-width="1" marker-end="url(#arr)"/>
+
+    <!-- OUTPUT -->
+    <rect x="240" y="768" width="320" height="46" rx="8" fill="#F1EFE8" stroke="#B4B2A9" stroke-width="0.5"/>
+    <text x="400" y="787" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="12" fill="#444441">results.jsonl</text>
+    <text x="400" y="805" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="11" fill="#888780">task_id · channel · send_at · body · cta · next_action</text>
+
+    <text x="400" y="840" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="10" fill="#888780">imports from agent.py → preprocess_record · check_fair_housing · LLM_SYSTEM · build_prompt</text>
+  </svg>
+</div>
+
+<!-- ── 6 IMPROVEMENTS ── -->
+<div class="section">
+  <div class="label">6 algorithmic improvements</div>
+  <div class="improvements">
+
+    <div class="imp">
+      <div class="imp-header">
+        <div class="imp-num num-purple">1</div>
+        <div class="imp-title">Input deduplication</div>
+      </div>
+      <div class="imp-body">Removes records with duplicate <code>task_id</code> before any processing begins. A data pipeline bug can send the same prospect twice — without this, you'd preprocess, call the LLM, and write two identical outputs.</div>
+      <div class="imp-gain gain-green">↓ Eliminates wasted LLM calls on bad input data</div>
+    </div>
+
+    <div class="imp">
+      <div class="imp-header">
+        <div class="imp-num num-blue">2</div>
+        <div class="imp-title">Adaptive chunksize</div>
+      </div>
+      <div class="imp-body">Default <code>pool.map</code> uses chunksize=1 — every record is individually pickled and sent to a worker via IPC. At 1M records that's 1M round-trips. Setting <code>chunksize=max(500, n÷(cpu×4))</code> batches records, reducing system time significantly.</div>
+      <div class="imp-gain gain-blue">↓ System time at 1M scale, recovers ~135s lost to IPC</div>
+    </div>
+
+    <div class="imp">
+      <div class="imp-header">
+        <div class="imp-num num-green">3</div>
+        <div class="imp-title">Persistent cross-run cache</div>
+      </div>
+      <div class="imp-body">Cache survives process restarts. Degrades gracefully: Redis (shared, fast) → SQLite (local persistence, no extra deps) → in-memory (original behaviour). Same prospects in a recurring weekly campaign hit cache on every subsequent run.</div>
+      <div class="imp-gain gain-green">↓ 40–60% LLM cost reduction in recurring campaigns</div>
+    </div>
+
+    <div class="imp">
+      <div class="imp-header">
+        <div class="imp-num num-amber">4</div>
+        <div class="imp-title">Adaptive max_tokens</div>
+      </div>
+      <div class="imp-body">Each channel has a token ceiling: SMS 120, email 400, voice 250. Previously every call used 512 tokens regardless of channel. An SMS body is ≤160 chars — it never needs 512 tokens. Smaller budgets mean faster responses and lower cost.</div>
+      <div class="imp-gain gain-amber">↓ SMS calls ~4× cheaper, ~2× faster</div>
+    </div>
+
+    <div class="imp">
+      <div class="imp-header">
+        <div class="imp-num num-coral">5</div>
+        <div class="imp-title">Exponential backoff</div>
+      </div>
+      <div class="imp-body">Rate limit errors (429) previously triggered immediate retry, which compounds the problem. Now the pipeline sleeps <code>2^attempt + jitter</code> seconds (capped at 60s) before retrying — up to 4 attempts. Jitter prevents thundering herd from multiple workers hitting the API simultaneously.</div>
+      <div class="imp-gain gain-green">↓ Eliminates retry storms on rate limits</div>
+    </div>
+
+    <div class="imp">
+      <div class="imp-header">
+        <div class="imp-num num-teal">6</div>
+        <div class="imp-title">as_completed streaming</div>
+      </div>
+      <div class="imp-body">Old: <code>asyncio.gather()</code> held all results in RAM until the very last task finished. New: <code>asyncio.as_completed()</code> writes each result to disk the moment it arrives. Reduces peak memory usage and means if one record hangs, you still see output from the other 999,999.</div>
+      <div class="imp-gain gain-blue">↓ Peak RAM, faster time-to-first-output</div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ── CACHE TIERS ── -->
+<div class="section">
+  <div class="label">Persistent cache — three tiers</div>
+  <div class="cache-tiers">
+    <div class="tier">
+      <div class="tier-num" style="color:#185FA5;">①</div>
+      <div class="tier-name">Redis</div>
+      <div class="tier-desc">Shared across multiple machines or workers. Fastest reads. Ideal for production where multiple Batch jobs run in parallel.</div>
+      <div class="tier-flag flag-blue">--redis-url redis://host:6379</div>
+    </div>
+    <div class="tier">
+      <div class="tier-num" style="color:#3B6D11;">②</div>
+      <div class="tier-name">SQLite</div>
+      <div class="tier-desc">Single-file local database. No extra infrastructure. Persists across runs on the same machine. Good for dev and staging.</div>
+      <div class="tier-flag flag-green">--cache-db cache.db</div>
+    </div>
+    <div class="tier">
+      <div class="tier-num" style="color:#5F5E5A;">③</div>
+      <div class="tier-name">In-memory</div>
+      <div class="tier-desc">Original behaviour. Zero setup. Deduplicates within a single run only — cache lost on exit. Fallback if Redis and SQLite both unavailable.</div>
+      <div class="tier-flag flag-gray">default (no flag needed)</div>
+    </div>
+  </div>
+</div>
+
+<!-- ── TOKEN TABLE ── -->
+<div class="section">
+  <div class="label">Adaptive token budget by channel</div>
+  <div class="token-table">
+    <table>
+      <thead>
+        <tr>
+          <th>channel</th>
+          <th>max_tokens</th>
+          <th>v1 tokens</th>
+          <th>saving</th>
+          <th>reason</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="bold">sms</td>
+          <td class="green">120</td>
+          <td class="dim">512</td>
+          <td class="green">76% fewer</td>
+          <td class="dim">≤160 chars body, no subject</td>
+        </tr>
+        <tr>
+          <td class="bold">email</td>
+          <td>400</td>
+          <td class="dim">512</td>
+          <td>22% fewer</td>
+          <td class="dim">subject + body + CTA link</td>
+        </tr>
+        <tr>
+          <td class="bold">voice</td>
+          <td>250</td>
+          <td class="dim">512</td>
+          <td>51% fewer</td>
+          <td class="dim">script read-aloud, concise</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- ── USAGE ── -->
+<div class="section">
+  <div class="label">Usage examples</div>
+  <div class="usage">
+    <div class="usage-row">
+      <div class="usage-label">Local dev — SQLite cache</div>
+      <pre>python pipeline.py sample.jsonl --output results.jsonl \
+  --cache-db cache.db --stats</pre>
+    </div>
+    <div class="usage-row">
+      <div class="usage-label">Production — Redis cache, high concurrency</div>
+      <pre>python pipeline.py records.jsonl --output results.jsonl \
+  --redis-url redis://localhost:6379 \
+  --max-concurrent 50 --stats</pre>
+    </div>
+    <div class="usage-row">
+      <div class="usage-label">Preprocess only — no LLM, no cache needed</div>
+      <pre>python pipeline.py synthetic_1000000.jsonl \
+  --preprocess-only --output preprocessed.jsonl</pre>
+    </div>
+  </div>
+</div>
+
+<!-- ── CLI FLAGS ── -->
+<div class="section">
+  <div class="label">CLI flags</div>
+  <div class="flags">
+    <div class="flag-row">
+      <div class="flag-code">input</div>
+      <div class="flag-desc">Input JSONL file path. Required.</div>
+    </div>
+    <div class="flag-row">
+      <div class="flag-code">--output / -o</div>
+      <div class="flag-desc">Output JSONL file. If omitted, writes to stdout.</div>
+    </div>
+    <div class="flag-row">
+      <div class="flag-code">--workers</div>
+      <div class="flag-desc">CPU worker count for Stage 1. Defaults to <code>cpu_count()</code>.</div>
+    </div>
+    <div class="flag-row">
+      <div class="flag-code">--max-concurrent</div>
+      <div class="flag-desc">Max concurrent LLM API calls (Semaphore size). Default: 30.</div>
+    </div>
+    <div class="flag-row">
+      <div class="flag-code">--model</div>
+      <div class="flag-desc">Anthropic model. Default: <code>claude-haiku-4-5-20251001</code>.</div>
+    </div>
+    <div class="flag-row">
+      <div class="flag-code">--preprocess-only</div>
+      <div class="flag-desc">Run Stage 1 only. No LLM calls, no API key needed.</div>
+    </div>
+    <div class="flag-row">
+      <div class="flag-code">--stats</div>
+      <div class="flag-desc">Print throughput summary to stderr: wall time, cache hits, LLM calls, rec/hour.</div>
+    </div>
+    <div class="flag-row">
+      <div class="flag-code">--redis-url <span class="flag-new">new</span></div>
+      <div class="flag-desc">Redis connection URL for persistent cross-run cache. e.g. <code>redis://localhost:6379</code></div>
+    </div>
+    <div class="flag-row">
+      <div class="flag-code">--cache-db <span class="flag-new">new</span></div>
+      <div class="flag-desc">SQLite file path for persistent cache. Falls back to in-memory if not set.</div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

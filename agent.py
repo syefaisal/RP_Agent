@@ -155,7 +155,7 @@ def determine_next_action(lifecycle_stage: str, horizon: str) -> dict:
 # DETERMINISTIC PRE-PROCESSING  (also used by pipeline.py)
 # ─────────────────────────────────────────────────────────────
 
-@traceable(name="preprocess_record")
+# @traceable(name="preprocess_record")
 def preprocess_record(record: dict) -> dict:
     """
     Run all deterministic routing logic on one record.
